@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU Zamanlama Simülasyonu</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--text:#1b2430;--muted:#5d6b7a;--line:#d9dee5;--accent:#1f6feb}
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#14181e;--card:#1c222b;--text:#e8edf3;--muted:#9aa7b5;--line:#2c3541;--accent:#58a6ff}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:24px;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Arial,sans-serif}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 4px}
+  p.sub{margin:0 0 20px;color:var(--muted);font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+  .row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+  label{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}
+  select,input{padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font-size:14px}
+  input[type=number]{width:80px}
+  button{padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);cursor:pointer;font-size:14px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:center}
+  th{color:var(--muted);font-weight:600}
+  td input{width:64px}
+  .gantt{display:flex;margin-top:8px;overflow-x:auto;padding-bottom:6px}
+  .blk{flex:none;height:44px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;font-size:13px;border-right:1px solid rgba(255,255,255,.5);position:relative}
+  .ticks{display:flex}
+  .tick{flex:none;font-size:11px;color:var(--muted);position:relative}
+  .tick span{position:absolute;left:-4px;top:2px}
+  .stats{display:flex;gap:24px;flex-wrap:wrap;margin-top:12px;font-size:14px}
+  .stats b{font-size:18px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CPU Zamanlama Simülasyonu</h1>
+  <p class="sub">UYB207 İşletim Sistemleri – FCFS, SJF, Round Robin ve Öncelikli zamanlama</p>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label for="algo">Algoritma</label>
+        <select id="algo">
+          <option value="fcfs">FCFS (İlk Gelen İlk Hizmet)</option>
+          <option value="sjf">SJF (En Kısa İş Önce)</option>
+          <option value="srtf">SRTF (Kalan Süresi En Kısa)</option>
+          <option value="rr">Round Robin</option>
+          <option value="prio">Öncelikli (küçük sayı = yüksek öncelik)</option>
+        </select>
+      </div>
+      <div id="qWrap" class="hidden">
+        <label for="quantum">Zaman dilimi (quantum)</label>
+        <input id="quantum" type="number" min="1" value="2">
+      </div>
+      <button id="add">Süreç ekle</button>
+      <button id="del">Son süreci sil</button>
+      <button id="rand">Rastgele</button>
+      <button id="run" class="primary">Simülasyonu çalıştır</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <table id="tbl">
+      <thead><tr><th>Süreç</th><th>Geliş zamanı</th><th>Çalışma süresi</th><th>Öncelik</th>
+      <th>Bitiş</th><th>Dönüş süresi</th><th>Bekleme</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <strong>Gantt şeması</strong>
+    <div id="gantt" class="gantt"></div>
+    <div id="ticks" class="ticks"></div>
+    <div class="stats" id="stats"></div>
+  </div>
+</div>
+
+<script>
+const COLORS = ["#1f6feb","#e5534b","#2da44e","#d29922","#8250df","#0e8a8a","#c2410c","#6e7781"];
+const UNIT = 36; // 1 zaman birimi = 36px
+
+let procs = [
+  {n:"P1", at:0, bt:5, pr:2},
+  {n:"P2", at:1, bt:3, pr:1},
+  {n:"P3", at:2, bt:8, pr:4},
+  {n:"P4", at:3, bt:2, pr:3},
+];
+
+const tbody = document.querySelector("#tbl tbody");
+const algoSel = document.getElementById("algo");
+
+function renderTable(res){
+  tbody.innerHTML = "";
+  procs.forEach((p,i)=>{
+    const tr = document.createElement("tr");
+    const r = res && res.info[p.n];
+    tr.innerHTML = `<td>${p.n}</td>
+      <td><input type="number" min="0" value="${p.at}" data-i="${i}" data-k="at"></td>
+      <td><input type="number" min="1" value="${p.bt}" data-i="${i}" data-k="bt"></td>
+      <td><input type="number" min="0" value="${p.pr}" data-i="${i}" data-k="pr"></td>
+      <td>${r?r.ct:"-"}</td><td>${r?r.tat:"-"}</td><td>${r?r.wt:"-"}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+tbody.addEventListener("input", e=>{
+  const t = e.target;
+  if(t.dataset.i === undefined) return;
+  procs[+t.dataset.i][t.dataset.k] = Math.max(0, parseInt(t.value)||0);
+});
+
+function simulate(algo, q){
+  const ps = procs.map(p=>({...p, rem:p.bt, done:false}));
+  const timeline = []; // {n, s, e}
+  let t = 0, finished = 0;
+  const push = (n,s,e)=>{
+    const last = timeline[timeline.length-1];
+    if(last && last.n===n && last.e===s) last.e = e; else timeline.push({n,s,e});
+  };
+  const ct = {};
+
+  if(algo==="rr"){
+    const queue = []; let added = new Set();
+    const enqueue = ()=> ps.filter(p=>p.at<=t && !added.has(p.n))
+        .sort((a,b)=>a.at-b.at).forEach(p=>{queue.push(p); added.add(p.n);});
+    enqueue();
+    while(finished < ps.length){
+      if(!queue.length){
+        const next = Math.min(...ps.filter(p=>!added.has(p.n)).map(p=>p.at));
+        push("Boş", t, next); t = next; enqueue(); continue;
+      }
+      const p = queue.shift();
+      const run = Math.min(q, p.rem);
+      push(p.n, t, t+run); t += run; p.rem -= run;
+      enqueue();
+      if(p.rem>0) queue.push(p); else {ct[p.n]=t; finished++;}
+    }
+  } else if(algo==="srtf"){
+    while(finished < ps.length){
+      const ready = ps.filter(p=>p.at<=t && p.rem>0);
+      if(!ready.length){
+        const next = Math.min(...ps.filter(p=>p.rem>0).map(p=>p.at));
+        push("Boş", t, next); t = next; continue;
+      }
+      ready.sort((a,b)=>a.rem-b.rem || a.at-b.at);
+      const p = ready[0];
+      push(p.n, t, t+1); t++; p.rem--;
+      if(p.rem===0){ct[p.n]=t; finished++;}
+    }
+  } else {
+    while(finished < ps.length){
+      const ready = ps.filter(p=>!p.done && p.at<=t);
+      if(!ready.length){
+        const next = Math.min(...ps.filter(p=>!p.done).map(p=>p.at));
+        push("Boş", t, next); t = next; continue;
+      }
+      if(algo==="fcfs") ready.sort((a,b)=>a.at-b.at);
+      if(algo==="sjf")  ready.sort((a,b)=>a.bt-b.bt || a.at-b.at);
+      if(algo==="prio") ready.sort((a,b)=>a.pr-b.pr || a.at-b.at);
+      const p = ready[0];
+      push(p.n, t, t+p.bt); t += p.bt; p.done = true; ct[p.n] = t; finished++;
+    }
+  }
+
+  const info = {}; let sumT=0, sumW=0;
+  procs.forEach(p=>{
+    const c = ct[p.n], tat = c - p.at, wt = tat - p.bt;
+    info[p.n] = {ct:c, tat, wt}; sumT += tat; sumW += wt;
+  });
+  const total = timeline.length ? timeline[timeline.length-1].e : 0;
+  const busy = timeline.filter(x=>x.n!=="Boş").reduce((a,x)=>a+x.e-x.s,0);
+  return {timeline, info, avgT:sumT/procs.length, avgW:sumW/procs.length, util: total? busy/total*100 : 0};
+}
+
+function draw(res){
+  const g = document.getElementById("gantt");
+  const tk = document.getElementById("ticks");
+  g.innerHTML = ""; tk.innerHTML = "";
+  res.timeline.forEach(b=>{
+    const idx = procs.findIndex(p=>p.n===b.n);
+    const d = document.createElement("div");
+    d.className = "blk";
+    d.style.width = (b.e-b.s)*UNIT + "px";
+    d.style.background = b.n==="Boş" ? "#9aa7b5" : COLORS[idx % COLORS.length];
+    d.textContent = b.n;
+    g.appendChild(d);
+    const t = document.createElement("div");
+    t.className = "tick"; t.style.width = (b.e-b.s)*UNIT + "px";
+    t.innerHTML = `<span>${b.s}</span>`;
+    tk.appendChild(t);
+  });
+  const last = res.timeline[res.timeline.length-1];
+  const end = document.createElement("div");
+  end.className = "tick"; end.style.width="20px";
+  end.innerHTML = `<span>${last?last.e:0}</span>`;
+  tk.appendChild(end);
+  document.getElementById("stats").innerHTML =
+    `<div>Ort. dönüş süresi<br><b>${res.avgT.toFixed(2)}</b></div>
+     <div>Ort. bekleme süresi<br><b>${res.avgW.toFixed(2)}</b></div>
+     <div>CPU kullanımı<br><b>%${res.util.toFixed(0)}</b></div>`;
+}
+
+function run(){
+  const q = Math.max(1, parseInt(document.getElementById("quantum").value)||1);
+  const res = simulate(algoSel.value, q);
+  renderTable(res); draw(res);
+}
+
+algoSel.addEventListener("change", ()=>{
+  document.getElementById("qWrap").classList.toggle("hidden", algoSel.value!=="rr");
+  run();
+});
+document.getElementById("quantum").addEventListener("input", run);
+document.getElementById("run").addEventListener("click", run);
+document.getElementById("add").addEventListener("click", ()=>{
+  if(procs.length>=8) return;
+  procs.push({n:"P"+(procs.length+1), at:0, bt:3, pr:1}); renderTable();
+});
+document.getElementById("del").addEventListener("click", ()=>{
+  if(procs.length<=1) return; procs.pop(); renderTable();
+});
+document.getElementById("rand").addEventListener("click", ()=>{
+  procs = procs.map(p=>({...p, at:Math.floor(Math.random()*6), bt:1+Math.floor(Math.random()*8), pr:1+Math.floor(Math.random()*5)}));
+  run();
+});
+run();
+</script>
+</body>
+</html>
